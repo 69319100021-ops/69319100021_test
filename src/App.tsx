@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import {
   AlertTriangle,
@@ -67,8 +74,10 @@ function InventoryApp() {
   const [user, setUser] = useState<User | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
 
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [store, setStore] = useState<Store | null>(null);
   const [member, setMember] = useState<StoreMember | null>(null);
   const [ownedStores, setOwnedStores] = useState<Store[]>([]);
@@ -103,7 +112,60 @@ function InventoryApp() {
     }, 3200);
   };
 
+  const mapFirebaseAuthError = (err: unknown): { message: string; code: string | null } => {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : null;
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request' || rawMsg.includes('popup-closed')) {
+      return {
+        code,
+        message: 'หน้าต่างเข้าสู่ระบบถูกปิดก่อนเสร็จสิ้น กรุณากดปุ่มเข้าสู่ระบบใหม่อีกครั้ง',
+      };
+    }
+    if (code === 'auth/popup-blocked') {
+      return {
+        code,
+        message: 'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาตป๊อปอัปสำหรับเว็บนี้ หรือเปิดแอปในแท็บใหม่เพื่อเข้าสู่ระบบ',
+      };
+    }
+    if (code === 'auth/unauthorized-domain') {
+      return {
+        code,
+        message: `โดเมน "${hostname}" ยังไม่ได้รับอนุญาตใน Firebase Authentication (กรุณาเพิ่มใน Firebase Console > Authentication > Settings > Authorized domains)`,
+      };
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return {
+        code,
+        message: 'ยังไม่ได้เปิดใช้งาน Google Sign-In ใน Firebase Console (Authentication > Sign-in method > Google)',
+      };
+    }
+    if (code === 'auth/web-storage-unsupported') {
+      return {
+        code,
+        message: 'เบราว์เซอร์ปิดกั้นการจัดเก็บข้อมูล (Cookies/Storage) ในกรอบหน้าต่างนี้ กรุณาเปิดแอปในแท็บใหม่',
+      };
+    }
+    if (code === 'auth/network-request-failed') {
+      return {
+        code,
+        message: 'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตหรือเซิร์ฟเวอร์ Google ได้ กรุณาลองใหม่อีกครั้ง',
+      };
+    }
+    return {
+      code,
+      message: `ไม่สามารถเข้าสู่ระบบด้วย Google ได้ (${rawMsg})`,
+    };
+  };
+
   useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      console.error('Google Redirect Sign-In error:', err);
+      const mapped = mapFirebaseAuthError(err);
+      setAuthError(mapped.message);
+      setAuthErrorCode(mapped.code);
+    });
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -113,12 +175,16 @@ function InventoryApp() {
 
   const loadWorkspace = async (firebaseUser: User, preferredStoreId?: string) => {
     setWorkspaceLoading(true);
+    setWorkspaceError(null);
     try {
       const res = await bootstrapWorkspace(firebaseUser, preferredStoreId);
       setStore(res.store);
       setMember(res.member);
       setOwnedStores(res.ownedStores);
       setMainStoreExists(res.mainStoreExists);
+    } catch (err) {
+      console.error('Workspace bootstrap error:', err);
+      setWorkspaceError(err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลคลังสินค้าได้');
     } finally {
       setWorkspaceLoading(false);
     }
@@ -262,15 +328,30 @@ function InventoryApp() {
   const handleSignIn = async () => {
     setSigningIn(true);
     setAuthError(null);
+    setAuthErrorCode(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(
-        err instanceof Error && err.message.includes('popup-closed')
-          ? 'หน้าต่างเข้าสู่ระบบถูกปิด กรุณากดเข้าสู่ระบบใหม่อีกครั้ง'
-          : 'ไม่สามารถเข้าสู่ระบบด้วย Google ได้ในขณะนี้',
-      );
+      console.error('Google Sign-In error:', err);
+      const mapped = mapFirebaseAuthError(err);
+      setAuthError(mapped.message);
+      setAuthErrorCode(mapped.code);
     } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignInRedirect = async () => {
+    setSigningIn(true);
+    setAuthError(null);
+    setAuthErrorCode(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      console.error('Google Redirect error:', err);
+      const mapped = mapFirebaseAuthError(err);
+      setAuthError(mapped.message);
+      setAuthErrorCode(mapped.code);
       setSigningIn(false);
     }
   };
@@ -288,13 +369,50 @@ function InventoryApp() {
   }
 
   if (!user) {
-    return <AuthScreen onSignIn={handleSignIn} signingIn={signingIn} authError={authError} />;
+    return (
+      <AuthScreen
+        onSignIn={handleSignIn}
+        onSignInRedirect={handleSignInRedirect}
+        signingIn={signingIn}
+        authError={authError}
+        authErrorCode={authErrorCode}
+      />
+    );
   }
 
   if (workspaceLoading) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
         <div className="text-sm font-medium text-slate-600">กำลังโหลดข้อมูลคลังสินค้า...</div>
+      </div>
+    );
+  }
+
+  if (workspaceError) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+          <h2 className="text-base font-bold text-slate-900">เชื่อมต่อข้อมูลคลังสินค้าไม่สำเร็จ</h2>
+          <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-3 break-all">
+            {workspaceError}
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void loadWorkspace(user)}
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+            >
+              ลองเชื่อมต่อใหม่
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg"
+            >
+              ออกจากระบบ
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

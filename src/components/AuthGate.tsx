@@ -5,12 +5,21 @@ import { Store, StoreMember } from '../types/inventory';
 
 interface AuthScreenProps {
   onSignIn: () => Promise<void>;
+  onSignInRedirect: () => Promise<void>;
   signingIn: boolean;
   authError: string | null;
+  authErrorCode: string | null;
 }
 
-export function AuthScreen({ onSignIn, signingIn, authError }: AuthScreenProps) {
+export function AuthScreen({
+  onSignIn,
+  onSignInRedirect,
+  signingIn,
+  authError,
+  authErrorCode,
+}: AuthScreenProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center">
@@ -61,19 +70,47 @@ export function AuthScreen({ onSignIn, signingIn, authError }: AuthScreenProps) 
 
             <div>
               {authError && (
-                <div className="mb-4 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
-                  {authError}
+                <div className="mb-4 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 space-y-2">
+                  <p className="leading-relaxed font-medium">{authError}</p>
+                  {authErrorCode && (
+                    <p className="font-mono text-[11px] text-red-700">รหัสข้อผิดพลาด: {authErrorCode}</p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    {isInIframe && (
+                      <a
+                        href={typeof window !== 'undefined' ? window.location.href : '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline"
+                      >
+                        เปิดแอปในแท็บใหม่เพื่อเข้าสู่ระบบ
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                    {!isInIframe && (
+                      <button
+                        type="button"
+                        onClick={onSignInRedirect}
+                        disabled={signingIn}
+                        className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline"
+                      >
+                        ลองเข้าสู่ระบบแบบเปลี่ยนหน้า (Redirect)
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
-              <button
-                type="button"
-                onClick={onSignIn}
-                disabled={signingIn}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-3 px-6 py-3 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
-              >
-                <span>{signingIn ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบด้วยบัญชี Google'}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={onSignIn}
+                  disabled={signingIn}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-3 px-6 py-3 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <span>{signingIn ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบด้วยบัญชี Google'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
               <p className="text-xs text-slate-500 mt-3">
                 ยืนยันตัวตนผ่าน Firebase Authentication เพื่อความปลอดภัยและบันทึกชื่อผู้ทำรายการจริง
               </p>
